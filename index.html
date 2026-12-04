@@ -613,8 +613,8 @@ rule alb_deletion_protection_enabled when %albs !empty {
     some %albs.Properties.LoadBalancerAttributes[*] {
         Key == 'deletion_protection.enabled'
         Value in ['true', true]
+        <<ALB 应启用 deletion_protection.enabled 删除保护>>
     }
-    <<ALB 应启用 deletion_protection.enabled 删除保护>>
 }
 
 # 规则 2：ALB Listener 应使用 HTTPS 或强制重定向
@@ -647,8 +647,8 @@ rule resource_must_have_name_tag when %taggable !empty {
     some %taggable.Properties.Tags[*] {
         Key == 'Name'
         Value !empty
+        <<核心云资源必须包含非空的 Name 标签以便运维识别与成本分摊>>
     }
-    <<核心云资源必须包含非空的 Name 标签以便运维识别与成本分摊>>
 }`
       },
       ja: {
@@ -749,8 +749,8 @@ rule alb_deletion_protection_enabled when %albs !empty {
     some %albs.Properties.LoadBalancerAttributes[*] {
         Key == 'deletion_protection.enabled'
         Value in ['true', true]
+        <<ALB は deletion_protection.enabled を true に設定してください>>
     }
-    <<ALB は deletion_protection.enabled を true に設定してください>>
 }
 
 # ルール 2：ALB リスナーは HTTPS またはリダイレクトを使用すること
@@ -783,8 +783,8 @@ rule resource_must_have_name_tag when %taggable !empty {
     some %taggable.Properties.Tags[*] {
         Key == 'Name'
         Value !empty
+        <<運用管理とコスト配分のため、空でない Name タグを付与してください>>
     }
-    <<運用管理とコスト配分のため、空でない Name タグを付与してください>>
 }`
       }
     };
@@ -1074,9 +1074,22 @@ Resources:
         toggleRawBtn.disabled = false;
         setStatus("statusDone", "ready", { ms, status: report.status || "DONE" });
         renderTable();
+        tableWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
       } catch (err) {
         console.error(err);
+        lastReport = null;
+        hasValidated = false;
+        currentRows = [];
+        updateCounters();
+        toggleRawBtn.disabled = true;
+        if (showRaw) {
+          showRaw = false;
+          tableWrap.classList.remove("hidden");
+          rawJsonPre.classList.add("hidden");
+          updateToggleRawBtn();
+        }
         tableWrap.innerHTML = `<div class="empty-state" style="color:var(--fail-text)">${escapeHtml(t("execError", { msg: String(err) }))}</div>`;
+        tableWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
     }
 
