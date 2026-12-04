@@ -3,7 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CFN-Guard Web（纯本地 WASM 版）</title>
+  <title>CFN-Guard Web（本地 WASM 版）</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "fs": "data:text/javascript,export function existsSync(){return false;}export function readFileSync(){throw new Error('fs not available in browser');}export default {existsSync,readFileSync};",
+      "path": "data:text/javascript,export function resolve(...p){return p.join('/');}export function join(...p){return p.join('/');}export function dirname(p){return String(p||'').replace(/\\/[^\\/]*$/,'')||'.';}export default {resolve,join,dirname};"
+    }
+  }
+  </script>
   <style>
     :root {
       --bg: #f5f7fa;
@@ -446,7 +454,7 @@
       },
       ja: {
         htmlLang: "ja",
-        pageTitle: "CFN-Guard Web（完全ローカル WASM 版）",
+        pageTitle: "CFN-Guard Web（ローカル WASM 版）",
         headerTitle: "CFN-Guard Web（ローカル WASM コンプライアンス検証）",
         statusLoading: "WASM エンジンを読み込み中...",
         statusReady: "準備完了（WASM 読み込み {ms} ms · ローカル実行）",
