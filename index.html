@@ -276,7 +276,45 @@
       border-bottom: 1px solid #eef0f4;
       vertical-align: top;
     }
+    tbody tr.fail-row { cursor: pointer; }
     tbody tr:hover { background: #f8fafc; }
+    tbody tr.fail-row:hover { background: #fef2f2; }
+    tbody tr.selected-row { background: #eff6ff !important; }
+
+    .path-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .path-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid #bfdbfe;
+      background: #eff6ff;
+      color: #1d4ed8;
+      font-family: ui-monospace, monospace;
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .path-chip:hover {
+      background: #dbeafe;
+      border-color: var(--primary);
+    }
+    .locate-tag {
+      font-size: 12px;
+      color: var(--primary);
+      font-weight: 500;
+    }
+    textarea.flash-highlight {
+      outline: 2px solid var(--primary);
+      box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.22);
+      transition: box-shadow 0.35s ease;
+    }
 
     .badge {
       display: inline-block;
@@ -330,7 +368,10 @@
       <div class="panel">
         <div class="panel-title">
           <span id="tplPanelTitle">1. CloudFormation 模板（YAML / JSON）</span>
-          <span id="tplFileName" class="file-tag">template.yaml</span>
+          <div class="actions">
+            <span id="locateTag" class="locate-tag"></span>
+            <span id="tplFileName" class="file-tag">template.yaml</span>
+          </div>
         </div>
         <div id="tplDrop" class="dropzone">
           <span id="tplDropText">点击或拖拽 <strong>.yaml / .yml / .json</strong> 模板到此</span>
@@ -459,7 +500,9 @@
         detailSkip: "模板中无匹配的资源类型，跳过",
         thStatus: "状态",
         thRule: "规则名称",
-        thDetail: "校验详情",
+        thDetail: "校验详情（点击 FAIL 行或路径标签定位代码）",
+        rowJumpTitle: "点击在左侧模板中高亮定位",
+        locatedHint: "已定位 L{line} · {label}",
         privacyNote: "数据安全提示：所有合规策略校验均在当前浏览器 WebAssembly 沙箱内完成，模板与规则内容不会上传至任何服务器。",
         alertLargeFile: "文件超过 5MB，可能影响浏览器解析性能。",
         alertReadError: "读取文件失败，请重试。"
@@ -507,7 +550,9 @@
         detailSkip: "対象リソースが存在しないためスキップされました",
         thStatus: "状態",
         thRule: "ルール名",
-        thDetail: "検証詳細",
+        thDetail: "検証詳細（FAIL 行・パスをクリックで該当コードへ移動）",
+        rowJumpTitle: "クリックしてテンプレート内の該当箇所をハイライト",
+        locatedHint: "移動先 L{line} · {label}",
         privacyNote: "セキュリティについて：すべてのコンプライアンス検証はブラウザ内の WebAssembly サンドボックスで完結し、テンプレートやルールが外部サーバーへ送信されることはありません。",
         alertLargeFile: "ファイルサイズが 5MB を超えています。ブラウザでの解析が遅くなる可能性があります。",
         alertReadError: "ファイルの読み込みに失敗しました。もう一度お試しください。"
@@ -833,6 +878,7 @@ Resources:
     const statusBadge = document.getElementById("statusBadge");
     const langBtns = document.querySelectorAll(".lang-btn");
     const tplPanelTitle = document.getElementById("tplPanelTitle");
+    const locateTag = document.getElementById("locateTag");
     const tplFileNameEl = document.getElementById("tplFileName");
     const tplDrop = document.getElementById("tplDrop");
     const tplDropText = document.getElementById("tplDropText");
@@ -988,6 +1034,16 @@ Resources:
       }
     }
 
+    function extractPathsFromText(text, pathOut) {
+      if (!text) return;
+      const matches = String(text).match(/\/(?:Resources|Parameters|Outputs|Conditions|Mappings|Metadata)\/[A-Za-z0-9_.\-/]+/g);
+      if (matches) {
+        for (const p of matches) {
+          pathOut.push(p.replace(/\[L:\d+,C:\d+\]$/, ""));
+        }
+      }
+    }
+
     // 兼容解析 cfn-guard JSON 报告（同时支持标准扁平格式与 verbose 树状格式）
     function parseGuardReport(report) {
       const rows = [];
@@ -1001,16 +1057,18 @@ Resources:
           const ruleName = rc.name || "UnknownRule";
           if (status === "FAIL") {
             const details = [];
-            extractVerboseFailures(child, details, new WeakSet());
+            const paths = [];
+            extractVerboseFailures(child, details, paths, new WeakSet());
             rows.push({
               status: "FAIL",
               rule: ruleName,
+              paths: [...new Set(paths)],
               details: details.length ? details : [t("detailFailFallback")]
             });
           } else if (status === "PASS") {
-            rows.push({ status: "PASS", rule: ruleName, details: [t("detailPass")] });
+            rows.push({ status: "PASS", rule: ruleName, paths: [], details: [t("detailPass")] });
           } else {
-            rows.push({ status: "SKIP", rule: ruleName, details: [t("detailSkip")] });
+            rows.push({ status: "SKIP", rule: ruleName, paths: [], details: [t("detailSkip")] });
           }
         }
         return rows;
@@ -1022,10 +1080,12 @@ Resources:
         const ruleObj = item.Rule || item;
         const ruleName = ruleObj.name || "UnknownRule";
         const details = [];
-        extractFailureMessages(ruleObj, details, new WeakSet());
+        const paths = [];
+        extractFailureMessages(ruleObj, details, paths, new WeakSet());
         rows.push({
           status: "FAIL",
           rule: ruleName,
+          paths: [...new Set(paths)],
           details: details.length ? details : [t("detailFailFallback")]
         });
       }
@@ -1033,20 +1093,20 @@ Resources:
       // 2. PASS 项
       for (const item of (report.compliant || [])) {
         const name = typeof item === "string" ? item : (item.Rule?.name || item.name || String(item));
-        rows.push({ status: "PASS", rule: name, details: [t("detailPass")] });
+        rows.push({ status: "PASS", rule: name, paths: [], details: [t("detailPass")] });
       }
 
       // 3. SKIP 项
       for (const item of (report.not_applicable || [])) {
         const name = typeof item === "string" ? item : (item.Rule?.name || item.name || String(item));
-        rows.push({ status: "SKIP", rule: name, details: [t("detailSkip")] });
+        rows.push({ status: "SKIP", rule: name, paths: [], details: [t("detailSkip")] });
       }
 
       return rows;
     }
 
-    // 递归提取 verbose 树中的失败明细
-    function extractVerboseFailures(node, out, seen) {
+    // 递归提取 verbose 树中的失败明细与模板路径
+    function extractVerboseFailures(node, out, pathOut, seen) {
       if (!node || typeof node !== "object" || seen.has(node)) return;
       seen.add(node);
 
@@ -1054,14 +1114,19 @@ Resources:
         for (const val of Object.values(node.container)) {
           if (!val || typeof val !== "object") continue;
           if (val.status && String(val.status).toUpperCase() !== "FAIL") continue;
+          if (val.from?.path) pathOut.push(val.from.path);
           if (val.message && String(val.message).trim()) {
-            out.push(String(val.message).trim());
+            const msg = String(val.message).trim();
+            out.push(msg);
+            extractPathsFromText(msg, pathOut);
           }
           if (val.custom_message && String(val.custom_message).trim()) {
             out.push(String(val.custom_message).trim());
           }
           if (val.error_message && String(val.error_message).trim()) {
-            out.push(String(val.error_message).trim());
+            const em = String(val.error_message).trim();
+            out.push(em);
+            extractPathsFromText(em, pathOut);
           }
           if (val.from?.path && node.context) {
             out.push(`[${val.from.path}] ${String(node.context).trim()}`);
@@ -1071,30 +1136,174 @@ Resources:
 
       if (Array.isArray(node.children)) {
         for (const ch of node.children) {
-          extractVerboseFailures(ch, out, seen);
+          extractVerboseFailures(ch, out, pathOut, seen);
         }
       }
     }
 
-    // 递归提取失败明细与自定义提示
-    function extractFailureMessages(node, out, seen) {
+    // 递归提取失败明细、自定义提示与模板路径
+    function extractFailureMessages(node, out, pathOut, seen) {
       if (!node || typeof node !== "object" || seen.has(node)) return;
       seen.add(node);
 
+      if (node.from?.path) pathOut.push(node.from.path);
       if (node.messages) {
         if (node.messages.custom_message) out.push(node.messages.custom_message.trim());
-        if (node.messages.error_message) out.push(node.messages.error_message.trim());
+        if (node.messages.error_message) {
+          const em = node.messages.error_message.trim();
+          out.push(em);
+          extractPathsFromText(em, pathOut);
+        }
       }
       if (node.Clause?.Binary?.context && node.Clause.Binary.status === "FAIL") {
         const b = node.Clause.Binary;
         const path = b.from?.path || "";
+        if (path) pathOut.push(path);
         const custom = b.messages?.custom_message ? ` — ${b.messages.custom_message.trim()}` : "";
         out.push(`${path ? `[${path}] ` : ""}${b.context}${custom}`);
       }
       for (const val of Object.values(node)) {
-        if (Array.isArray(val)) val.forEach((v) => extractFailureMessages(v, out, seen));
-        else if (val && typeof val === "object") extractFailureMessages(val, out, seen);
+        if (Array.isArray(val)) val.forEach((v) => extractFailureMessages(v, out, pathOut, seen));
+        else if (val && typeof val === "object") extractFailureMessages(val, out, pathOut, seen);
       }
+    }
+
+    function escapeRegExp(s) {
+      return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
+    // 根据 cfn-guard 的 JSON Pointer 路径（如 /Resources/MySG/Properties/SecurityGroupIngress/0/FromPort）
+    // 在 YAML 或 JSON 源码中逐层向下精准定位行号（1-based）
+    function locatePathLine(templateText, jsonPath) {
+      if (!templateText || !jsonPath) return 1;
+      const lines = templateText.split("\n");
+      const segments = jsonPath.split("/").filter(Boolean);
+      if (segments.length === 0) return 1;
+
+      const getIndent = (line) => {
+        const m = line.match(/^(\s*)/);
+        return m ? m[1].length : 0;
+      };
+
+      const isCommentOrEmpty = (line) => {
+        const trimmed = line.trim();
+        return !trimmed || trimmed.startsWith("#");
+      };
+
+      let searchStart = 0;
+      let searchEnd = lines.length;
+      let bestLineIdx = 0;
+
+      for (const seg of segments) {
+        let foundIdx = -1;
+        let foundIndent = -1;
+
+        if (/^\d+$/.test(seg)) {
+          // 数组下标：在当前块中定位第 N 个 YAML 列表项（- ）或 JSON 对象元素
+          const targetIndex = Number(seg);
+          let itemIndent = -1;
+          let count = 0;
+          for (let i = searchStart; i < searchEnd; i++) {
+            const line = lines[i];
+            if (isCommentOrEmpty(line)) continue;
+            const trimmed = line.trim();
+            const ind = getIndent(line);
+            const isYamlItem = /^-\s/.test(trimmed) || trimmed === "-";
+            const isJsonItem = trimmed === "{" || trimmed.startsWith("{");
+            if (isYamlItem || isJsonItem) {
+              if (itemIndent === -1) itemIndent = ind;
+              if (ind === itemIndent) {
+                if (count === targetIndex) {
+                  foundIdx = i;
+                  foundIndent = ind;
+                  break;
+                }
+                count++;
+              }
+            }
+          }
+        } else {
+          // 键名：匹配 YAML `key:`、`- key:` 或 JSON `"key":`
+          const keyPattern = new RegExp(`^\\s*(?:-\\s+)?(?:"${escapeRegExp(seg)}"|'${escapeRegExp(seg)}'|${escapeRegExp(seg)})\\s*:`);
+          for (let i = searchStart; i < searchEnd; i++) {
+            const line = lines[i];
+            if (isCommentOrEmpty(line)) continue;
+            if (keyPattern.test(line)) {
+              foundIdx = i;
+              foundIndent = getIndent(line);
+              break;
+            }
+          }
+        }
+
+        if (foundIdx === -1) {
+          // 属性缺失时停在最后一个匹配的父节点（如对应资源名）
+          break;
+        }
+
+        bestLineIdx = foundIdx;
+
+        // 缩小下一层搜索范围到当前块的缩进作用域内
+        let nextEnd = searchEnd;
+        const isDashLine = /^\s*-\s/.test(lines[foundIdx]);
+        for (let i = foundIdx + 1; i < searchEnd; i++) {
+          const line = lines[i];
+          if (isCommentOrEmpty(line)) continue;
+          const ind = getIndent(line);
+          if (ind < foundIndent || (!isDashLine && ind === foundIndent && !/^\s*-\s/.test(line))) {
+            nextEnd = i;
+            break;
+          }
+          if (isDashLine && ind === foundIndent && /^\s*-\s/.test(line)) {
+            nextEnd = i;
+            break;
+          }
+        }
+        searchStart = isDashLine ? foundIdx : foundIdx + 1;
+        searchEnd = nextEnd;
+      }
+
+      return bestLineIdx + 1;
+    }
+
+    function formatShortPath(p) {
+      const segs = String(p || "").split("/").filter(Boolean);
+      if (segs[0] === "Resources" && segs.length >= 2) {
+        if (segs.length === 2) return segs[1];
+        return `${segs[1]} › ${segs[segs.length - 1]}`;
+      }
+      return segs.slice(-2).join(" › ") || p;
+    }
+
+    function highlightTemplatePath(jsonPath) {
+      const text = tplInput.value;
+      if (!text) return;
+      const lineNum = locatePathLine(text, jsonPath);
+      const lines = text.split("\n");
+      const targetIdx = Math.max(0, Math.min(lineNum - 1, lines.length - 1));
+
+      let start = 0;
+      for (let i = 0; i < targetIdx; i++) {
+        start += lines[i].length + 1;
+      }
+      const end = start + lines[targetIdx].length;
+
+      tplInput.scrollIntoView({ behavior: "smooth", block: "center" });
+      tplInput.focus({ preventScroll: true });
+      tplInput.setSelectionRange(start, end);
+
+      const style = getComputedStyle(tplInput);
+      const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) * 1.55) || 20;
+      const paddingTop = parseFloat(style.paddingTop) || 0;
+      const targetScroll = paddingTop + targetIdx * lineHeight - tplInput.clientHeight / 3;
+      tplInput.scrollTop = Math.max(0, targetScroll);
+      tplInput.scrollLeft = 0;
+
+      locateTag.textContent = t("locatedHint", { line: lineNum, label: formatShortPath(jsonPath) });
+      tplInput.classList.remove("flash-highlight");
+      void tplInput.offsetWidth;
+      tplInput.classList.add("flash-highlight");
+      setTimeout(() => tplInput.classList.remove("flash-highlight"), 900);
     }
 
     function updateCounters() {
@@ -1201,11 +1410,16 @@ Resources:
         const detailHtml = uniqueDetails.length === 1
           ? escapeHtml(uniqueDetails[0])
           : `<ul class="detail-list">${uniqueDetails.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ul>`;
+        const paths = r.paths || [];
+        const chipsHtml = paths.length
+          ? `<div class="path-chips">${paths.map((p) => `<button type="button" class="path-chip" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">📍 ${escapeHtml(formatShortPath(p))}</button>`).join("")}</div>`
+          : "";
+        const isJumpable = r.status === "FAIL" && paths.length > 0;
         return `
-          <tr>
+          <tr class="${isJumpable ? "fail-row" : ""}" ${isJumpable ? `data-path="${escapeHtml(paths[0])}" title="${escapeHtml(t("rowJumpTitle"))}"` : ""}>
             <td><span class="badge ${cls}">${r.status}</span></td>
             <td class="rule-name">${escapeHtml(r.rule)}</td>
-            <td>${detailHtml}</td>
+            <td>${chipsHtml}${detailHtml}</td>
           </tr>
         `;
       }).join("");
@@ -1222,6 +1436,19 @@ Resources:
           <tbody>${body}</tbody>
         </table>
       `;
+
+      const tbody = tableWrap.querySelector("tbody");
+      if (tbody) {
+        tbody.addEventListener("click", (e) => {
+          const chip = e.target.closest(".path-chip");
+          const tr = e.target.closest("tr");
+          const targetPath = chip?.dataset.path || tr?.dataset.path;
+          if (!targetPath) return;
+          tbody.querySelectorAll("tr.selected-row").forEach((el) => el.classList.remove("selected-row"));
+          if (tr) tr.classList.add("selected-row");
+          highlightTemplatePath(targetPath);
+        });
+      }
     }
 
     function bindFileDrop(dropEl, inputEl, targetTextarea, fileNameEl) {
@@ -1346,6 +1573,7 @@ Resources:
     clearBtn.addEventListener("click", () => {
       tplInput.value = "";
       tplFileNameEl.textContent = "template.yaml";
+      locateTag.textContent = "";
       ruleInput.value = "";
       ruleFileNameEl.textContent = "rules.guard";
       tplFileInput.value = "";
