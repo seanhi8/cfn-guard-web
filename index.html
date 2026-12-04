@@ -171,6 +171,47 @@
     }
     .dropzone strong { color: var(--text); }
 
+    .editor-wrap {
+      position: relative;
+      flex: 1;
+      display: flex;
+      min-height: clamp(260px, 34vh, 520px);
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .editor-wrap:focus-within {
+      outline: 2px solid var(--primary);
+      border-color: transparent;
+    }
+    .editor-wrap.flash-highlight {
+      outline: 2px solid #dc2626;
+      box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.18);
+      transition: box-shadow 0.35s ease;
+    }
+    .line-highlight-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      z-index: 1;
+      pointer-events: none;
+      background: rgba(254, 202, 202, 0.55);
+      border-left: 4px solid #dc2626;
+      display: none;
+    }
+    .editor-wrap textarea {
+      position: relative;
+      z-index: 2;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      min-height: 100%;
+    }
+    .editor-wrap textarea:focus {
+      outline: none;
+    }
+
     textarea {
       width: 100%;
       flex: 1;
@@ -377,7 +418,10 @@
           <span id="tplDropText">点击或拖拽 <strong>.yaml / .yml / .json</strong> 模板到此</span>
           <input id="tplFileInput" type="file" accept=".yaml,.yml,.json,.template,.txt" hidden />
         </div>
-        <textarea id="tplInput" wrap="off" spellcheck="false" placeholder="粘贴或上传 CloudFormation 模板..."></textarea>
+        <div id="tplEditorWrap" class="editor-wrap">
+          <div id="tplHighlightBar" class="line-highlight-bar"></div>
+          <textarea id="tplInput" wrap="off" spellcheck="false" placeholder="粘贴或上传 CloudFormation 模板..."></textarea>
+        </div>
       </div>
 
       <div class="panel">
@@ -459,7 +503,7 @@
     const I18N = {
       zh: {
         htmlLang: "zh-CN",
-        pageTitle: "CFN-Guard Web（纯本地 WASM 版）",
+        pageTitle: "CFN-Guard Web（本地 WASM 版）",
         headerTitle: "CFN-Guard Web（纯本地 WASM 合规校验）",
         statusLoading: "正在加载 WASM 引擎...",
         statusReady: "就绪（WASM 加载耗时 {ms} ms · 纯本地运行）",
@@ -509,7 +553,7 @@
       },
       ja: {
         htmlLang: "ja",
-        pageTitle: "CFN-Guard Web（完全ローカル WASM 版）",
+        pageTitle: "CFN-Guard Web（ローカル WASM 版）",
         headerTitle: "CFN-Guard Web（ローカル WASM コンプライアンス検証）",
         statusLoading: "WASM エンジンを読み込み中...",
         statusReady: "準備完了（WASM 読み込み {ms} ms · ローカル実行）",
@@ -884,6 +928,8 @@ Resources:
     const tplDropText = document.getElementById("tplDropText");
     const tplFileInput = document.getElementById("tplFileInput");
     const tplInput = document.getElementById("tplInput");
+    const tplEditorWrap = document.getElementById("tplEditorWrap");
+    const tplHighlightBar = document.getElementById("tplHighlightBar");
     const rulePanelTitle = document.getElementById("rulePanelTitle");
     const presetSelect = document.getElementById("presetSelect");
     const ruleFileNameEl = document.getElementById("ruleFileName");
@@ -1105,38 +1151,46 @@ Resources:
       return rows;
     }
 
-    // 递归提取 verbose 树中的失败明细与模板路径
+    // 递归提取 verbose 树中失败子树的明细与模板路径
     function extractVerboseFailures(node, out, pathOut, seen) {
       if (!node || typeof node !== "object" || seen.has(node)) return;
       seen.add(node);
 
+      // 若节点显式标注了非 FAIL 状态（PASS/SKIP），跳过其整棵子树避免混入无关信息
+      if (node.status && String(node.status).toUpperCase() !== "FAIL") return;
       if (node.container && typeof node.container === "object") {
         for (const val of Object.values(node.container)) {
-          if (!val || typeof val !== "object") continue;
-          if (val.status && String(val.status).toUpperCase() !== "FAIL") continue;
-          if (val.from?.path) pathOut.push(val.from.path);
-          if (val.message && String(val.message).trim()) {
-            const msg = String(val.message).trim();
-            out.push(msg);
-            extractPathsFromText(msg, pathOut);
-          }
-          if (val.custom_message && String(val.custom_message).trim()) {
-            out.push(String(val.custom_message).trim());
-          }
-          if (val.error_message && String(val.error_message).trim()) {
-            const em = String(val.error_message).trim();
-            out.push(em);
-            extractPathsFromText(em, pathOut);
-          }
-          if (val.from?.path && node.context) {
-            out.push(`[${val.from.path}] ${String(node.context).trim()}`);
+          if (val && typeof val === "object" && val.status && String(val.status).toUpperCase() !== "FAIL") {
+            return;
           }
         }
       }
 
-      if (Array.isArray(node.children)) {
-        for (const ch of node.children) {
-          extractVerboseFailures(ch, out, pathOut, seen);
+      if (typeof node.path === "string" && node.path.startsWith("/")) {
+        pathOut.push(node.path);
+      }
+      if (node.from?.path) {
+        pathOut.push(node.from.path);
+      }
+      if (typeof node.custom_message === "string" && node.custom_message.trim()) {
+        out.push(node.custom_message.trim());
+      }
+      if (typeof node.error_message === "string" && node.error_message.trim()) {
+        const em = node.error_message.trim();
+        out.push(em);
+        extractPathsFromText(em, pathOut);
+      }
+      if (typeof node.message === "string" && node.message.trim()) {
+        const msg = node.message.trim();
+        out.push(msg);
+        extractPathsFromText(msg, pathOut);
+      }
+
+      for (const val of Object.values(node)) {
+        if (Array.isArray(val)) {
+          val.forEach((v) => extractVerboseFailures(v, out, pathOut, seen));
+        } else if (val && typeof val === "object") {
+          extractVerboseFailures(val, out, pathOut, seen);
         }
       }
     }
@@ -1146,6 +1200,9 @@ Resources:
       if (!node || typeof node !== "object" || seen.has(node)) return;
       seen.add(node);
 
+      if (typeof node.path === "string" && node.path.startsWith("/")) {
+        pathOut.push(node.path);
+      }
       if (node.from?.path) pathOut.push(node.from.path);
       if (node.messages) {
         if (node.messages.custom_message) out.push(node.messages.custom_message.trim());
@@ -1275,6 +1332,28 @@ Resources:
       return segs.slice(-2).join(" › ") || p;
     }
 
+    let highlightedLineIdx = -1;
+
+    function updateHighlightBarPosition() {
+      if (highlightedLineIdx < 0) {
+        tplHighlightBar.style.display = "none";
+        return;
+      }
+      const style = getComputedStyle(tplInput);
+      const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) * 1.55) || 20;
+      const paddingTop = parseFloat(style.paddingTop) || 0;
+      const top = paddingTop + highlightedLineIdx * lineHeight - tplInput.scrollTop;
+      tplHighlightBar.style.top = `${top}px`;
+      tplHighlightBar.style.height = `${lineHeight}px`;
+      tplHighlightBar.style.display = "block";
+    }
+
+    function clearHighlightBar() {
+      highlightedLineIdx = -1;
+      tplHighlightBar.style.display = "none";
+      locateTag.textContent = "";
+    }
+
     function highlightTemplatePath(jsonPath) {
       const text = tplInput.value;
       if (!text) return;
@@ -1288,7 +1367,7 @@ Resources:
       }
       const end = start + lines[targetIdx].length;
 
-      tplInput.scrollIntoView({ behavior: "smooth", block: "center" });
+      tplEditorWrap.scrollIntoView({ behavior: "smooth", block: "center" });
       tplInput.focus({ preventScroll: true });
       tplInput.setSelectionRange(start, end);
 
@@ -1299,11 +1378,14 @@ Resources:
       tplInput.scrollTop = Math.max(0, targetScroll);
       tplInput.scrollLeft = 0;
 
+      highlightedLineIdx = targetIdx;
+      updateHighlightBarPosition();
+
       locateTag.textContent = t("locatedHint", { line: lineNum, label: formatShortPath(jsonPath) });
-      tplInput.classList.remove("flash-highlight");
-      void tplInput.offsetWidth;
-      tplInput.classList.add("flash-highlight");
-      setTimeout(() => tplInput.classList.remove("flash-highlight"), 900);
+      tplEditorWrap.classList.remove("flash-highlight");
+      void tplEditorWrap.offsetWidth;
+      tplEditorWrap.classList.add("flash-highlight");
+      setTimeout(() => tplEditorWrap.classList.remove("flash-highlight"), 900);
     }
 
     function updateCounters() {
@@ -1570,10 +1652,14 @@ Resources:
       ruleFileNameEl.textContent = "baseline.guard";
     });
 
+    tplInput.addEventListener("scroll", updateHighlightBarPosition);
+    tplInput.addEventListener("input", clearHighlightBar);
+    window.addEventListener("resize", updateHighlightBarPosition);
+
     clearBtn.addEventListener("click", () => {
       tplInput.value = "";
       tplFileNameEl.textContent = "template.yaml";
-      locateTag.textContent = "";
+      clearHighlightBar();
       ruleInput.value = "";
       ruleFileNameEl.textContent = "rules.guard";
       tplFileInput.value = "";
