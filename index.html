@@ -976,9 +976,45 @@ Resources:
       }
     }
 
-    // 兼容解析 cfn-guard JSON 报告
+    function safeParseGuardJson(rawText) {
+      try {
+        return JSON.parse(rawText);
+      } catch (_) {
+        // cfn-guard 3.2 非 verbose 输出在多条 FAIL 规则时可能出现尾逗号或相邻对象缺逗号
+        const fixed = rawText
+          .replace(/,(\s*[}\]])/g, "$1")
+          .replace(/}(\s*){/g, "},$1{");
+        return JSON.parse(fixed);
+      }
+    }
+
+    // 兼容解析 cfn-guard JSON 报告（同时支持标准扁平格式与 verbose 树状格式）
     function parseGuardReport(report) {
       const rows = [];
+
+      // 0. Verbose 树状格式 ({ container: { FileCheck }, children: [{ container: { RuleCheck } }] })
+      if (report.container?.FileCheck && Array.isArray(report.children)) {
+        for (const child of report.children) {
+          const rc = child?.container?.RuleCheck;
+          if (!rc) continue;
+          const status = String(rc.status || "SKIP").toUpperCase();
+          const ruleName = rc.name || "UnknownRule";
+          if (status === "FAIL") {
+            const details = [];
+            extractVerboseFailures(child, details, new WeakSet());
+            rows.push({
+              status: "FAIL",
+              rule: ruleName,
+              details: details.length ? details : [t("detailFailFallback")]
+            });
+          } else if (status === "PASS") {
+            rows.push({ status: "PASS", rule: ruleName, details: [t("detailPass")] });
+          } else {
+            rows.push({ status: "SKIP", rule: ruleName, details: [t("detailSkip")] });
+          }
+        }
+        return rows;
+      }
 
       // 1. FAIL 项
       const notCompliant = report.not_compliant || [];
@@ -1007,6 +1043,37 @@ Resources:
       }
 
       return rows;
+    }
+
+    // 递归提取 verbose 树中的失败明细
+    function extractVerboseFailures(node, out, seen) {
+      if (!node || typeof node !== "object" || seen.has(node)) return;
+      seen.add(node);
+
+      if (node.container && typeof node.container === "object") {
+        for (const val of Object.values(node.container)) {
+          if (!val || typeof val !== "object") continue;
+          if (val.status && String(val.status).toUpperCase() !== "FAIL") continue;
+          if (val.message && String(val.message).trim()) {
+            out.push(String(val.message).trim());
+          }
+          if (val.custom_message && String(val.custom_message).trim()) {
+            out.push(String(val.custom_message).trim());
+          }
+          if (val.error_message && String(val.error_message).trim()) {
+            out.push(String(val.error_message).trim());
+          }
+          if (val.from?.path && node.context) {
+            out.push(`[${val.from.path}] ${String(node.context).trim()}`);
+          }
+        }
+      }
+
+      if (Array.isArray(node.children)) {
+        for (const ch of node.children) {
+          extractVerboseFailures(ch, out, seen);
+        }
+      }
     }
 
     // 递归提取失败明细与自定义提示
@@ -1055,15 +1122,32 @@ Resources:
 
       try {
         const t0 = performance.now();
-        const jsonText = wasmValidateCfn(
+        let jsonText = wasmValidateCfn(
           tpl,
           tplFileNameEl.textContent,
           rules,
           ruleFileNameEl.textContent,
           verboseCheck.checked
         );
+        let report;
+        try {
+          report = safeParseGuardJson(jsonText);
+        } catch (parseErr) {
+          // 若 cfn-guard 非 verbose 输出存在序列化异常，自动回退至标准 serde_json 的 verbose 树输出
+          if (!verboseCheck.checked) {
+            jsonText = wasmValidateCfn(
+              tpl,
+              tplFileNameEl.textContent,
+              rules,
+              ruleFileNameEl.textContent,
+              true
+            );
+            report = safeParseGuardJson(jsonText);
+          } else {
+            throw parseErr;
+          }
+        }
         const ms = (performance.now() - t0).toFixed(1);
-        const report = JSON.parse(jsonText);
 
         lastReport = report;
         hasValidated = true;
@@ -1072,7 +1156,8 @@ Resources:
 
         updateCounters();
         toggleRawBtn.disabled = false;
-        setStatus("statusDone", "ready", { ms, status: report.status || "DONE" });
+        const overallStatus = report.status || report.container?.FileCheck?.status || "DONE";
+        setStatus("statusDone", "ready", { ms, status: overallStatus });
         renderTable();
         tableWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
       } catch (err) {
