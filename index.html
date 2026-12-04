@@ -429,15 +429,15 @@
           <span id="rulePanelTitle">2. Guard 合规规则（.guard）</span>
           <div class="actions">
             <select id="presetSelect">
+              <option value="all_in_one" selected>预设：全量综合安全体检（推荐）</option>
               <option value="baseline">预设：S3 / SG 基础安全基线</option>
               <option value="ecs">预设：ECS Fargate 任务与日志规范</option>
               <option value="rds">预设：RDS 数据库安全与高可用</option>
               <option value="iam">预设：IAM 最小权限安全规范</option>
               <option value="alb_log">预设：ALB 与 CloudWatch 日志规范</option>
               <option value="tagging">预设：资源标签（Tag）治理规范</option>
-              <option value="all_in_one">预设：全量综合安全体检（推荐）</option>
             </select>
-            <span id="ruleFileName" class="file-tag">rules.guard</span>
+            <span id="ruleFileName" class="file-tag">all_in_one.guard</span>
           </div>
         </div>
         <div id="ruleDrop" class="dropzone">
@@ -503,7 +503,7 @@
     const I18N = {
       zh: {
         htmlLang: "zh-CN",
-        pageTitle: "CFN-Guard Web（本地 WASM 版）",
+        pageTitle: "CFN-Guard Web（纯本地 WASM 版）",
         headerTitle: "CFN-Guard Web（纯本地 WASM 合规校验）",
         statusLoading: "正在加载 WASM 引擎...",
         statusReady: "就绪（WASM 加载耗时 {ms} ms · 纯本地运行）",
@@ -553,7 +553,7 @@
       },
       ja: {
         htmlLang: "ja",
-        pageTitle: "CFN-Guard Web（ローカル WASM 版）",
+        pageTitle: "CFN-Guard Web（完全ローカル WASM 版）",
         headerTitle: "CFN-Guard Web（ローカル WASM コンプライアンス検証）",
         statusLoading: "WASM エンジンを読み込み中...",
         statusReady: "準備完了（WASM 読み込み {ms} ms · ローカル実行）",
@@ -1647,9 +1647,9 @@ Resources:
     loadSampleBtn.addEventListener("click", () => {
       tplInput.value = SAMPLE_TEMPLATE;
       tplFileNameEl.textContent = "sample-template.yaml";
-      presetSelect.value = "baseline";
-      ruleInput.value = PRESETS[currentLang].baseline;
-      ruleFileNameEl.textContent = "baseline.guard";
+      presetSelect.value = "all_in_one";
+      ruleInput.value = PRESETS[currentLang].all_in_one;
+      ruleFileNameEl.textContent = "all_in_one.guard";
     });
 
     tplInput.addEventListener("scroll", updateHighlightBarPosition);
