@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CFN-Guard Web（纯本地 WASM 版）</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --border: #dcdfe6;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --fail-bg: #fef2f2;
+      --fail-text: #b91c1c;
+      --pass-bg: #ecfdf5;
+      --pass-text: #047857;
+      --skip-bg: #f3f4f6;
+      --skip-text: #4b5563;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: clamp(13px, 0.9vw, 15px);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    header {
+      background: #111827;
+      color: #fff;
+      padding: clamp(12px, 1.2vw, 16px) clamp(16px, 2vw, 28px);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    header h1 {
+      margin: 0;
+      font-size: clamp(16px, 1.35vw, 20px);
+      font-weight: 600;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      background: #1f2937;
+      border: 1px solid #374151;
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .lang-btn {
+      padding: 4px 11px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: #d1d5db;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .lang-btn:hover:not(.active) {
+      background: #374151;
+      color: #fff;
+    }
+    .lang-btn.active {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .status-badge {
+      font-size: 13px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: #374151;
+      color: #e5e7eb;
+      max-width: 100%;
+      word-break: break-word;
+    }
+    .status-badge.ready { background: #065f46; color: #d1fae5; }
+    .status-badge.error { background: #991b1b; color: #fee2e2; }
+
+    .container {
+      width: 100%;
+      max-width: min(98vw, 1920px);
+      flex: 1;
+      margin: 0 auto;
+      padding: clamp(14px, 1.6vw, 24px);
+      display: flex;
+      flex-direction: column;
+      gap: clamp(14px, 1.5vw, 20px);
+    }
+
+    .editor-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: clamp(14px, 1.5vw, 20px);
+    }
+    @media (max-width: 960px) {
+      .editor-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: clamp(14px, 1.4vw, 20px);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .result-panel {
+      flex: 1;
+      min-height: 0;
+    }
+    .panel-title {
+      font-size: clamp(14px, 1.05vw, 16px);
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .file-tag { font-size: 12px; color: var(--muted); font-weight: 400; }
+
+    .dropzone {
+      border: 2px dashed #cbd5e1;
+      border-radius: 6px;
+      padding: clamp(10px, 1vw, 14px);
+      text-align: center;
+      cursor: pointer;
+      background: #f8fafc;
+      font-size: 13px;
+      color: var(--muted);
+      transition: all 0.15s;
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--primary);
+      background: #eff6ff;
+      color: var(--primary);
+    }
+    .dropzone strong { color: var(--text); }
+
+    textarea {
+      width: 100%;
+      flex: 1;
+      min-height: clamp(260px, 34vh, 520px);
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: clamp(12.5px, 0.85vw, 14px);
+      line-height: 1.55;
+      resize: vertical;
+      tab-size: 2;
+      white-space: pre;
+      overflow-x: auto;
+      overflow-y: auto;
+    }
+    textarea:focus { outline: 2px solid var(--primary); border-color: transparent; }
+
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    select, button {
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover:not(:disabled) { background: #f3f4f6; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 600px) {
+      .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .stat-card {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      cursor: pointer;
+      user-select: none;
+      transition: border-color 0.15s;
+    }
+    .stat-card:hover { border-color: var(--primary); }
+    .stat-card.active {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 1px var(--primary);
+    }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-val { font-size: clamp(20px, 1.6vw, 26px); font-weight: 700; margin-top: 2px; }
+    .stat-fail .stat-val { color: var(--fail-text); }
+    .stat-pass .stat-val { color: var(--pass-text); }
+    .stat-skip .stat-val { color: var(--skip-text); }
+
+    .table-wrap {
+      flex: 1;
+      overflow-x: auto;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      min-height: 220px;
+      max-height: clamp(320px, 42vh, 640px);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: clamp(12.5px, 0.85vw, 14px);
+    }
+    thead {
+      position: sticky;
+      top: 0;
+      background: #f9fafb;
+      z-index: 1;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid #eef0f4;
+      vertical-align: top;
+    }
+    tbody tr:hover { background: #f8fafc; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge-fail { background: var(--fail-bg); color: var(--fail-text); }
+    .badge-pass { background: var(--pass-bg); color: var(--pass-text); }
+    .badge-skip { background: var(--skip-bg); color: var(--skip-text); }
+
+    .rule-name {
+      font-family: ui-monospace, monospace;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .detail-list { margin: 4px 0 0; padding-left: 18px; color: #374151; font-size: 12px; }
+    .empty-state { text-align: center; padding: 36px 16px; color: var(--muted); font-size: 14px; }
+    pre.raw-json {
+      margin: 0;
+      padding: 14px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 12px;
+      overflow: auto;
+      min-height: 220px;
+      max-height: clamp(320px, 42vh, 640px);
+      border-radius: 6px;
+    }
+    .hidden { display: none; }
+    .checkbox-label { font-size: 13px; display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+    .privacy-note { font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="headerTitle">CFN-Guard Web（纯本地 WASM 合规校验）</h1>
+    <div class="header-right">
+      <div class="lang-switch" role="group" aria-label="Language Switch">
+        <button id="langZhBtn" class="lang-btn active" type="button" data-lang="zh">简体中文</button>
+        <button id="langJaBtn" class="lang-btn" type="button" data-lang="ja">日本語</button>
+      </div>
+      <div id="statusBadge" class="status-badge">正在加载 WASM 引擎...</div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 输入区：左模板，右规则 -->
+    <section class="editor-grid">
+      <div class="panel">
+        <div class="panel-title">
+          <span id="tplPanelTitle">1. CloudFormation 模板（YAML / JSON）</span>
+          <span id="tplFileName" class="file-tag">template.yaml</span>
+        </div>
+        <div id="tplDrop" class="dropzone">
+          <span id="tplDropText">点击或拖拽 <strong>.yaml / .yml / .json</strong> 模板到此</span>
+          <input id="tplFileInput" type="file" accept=".yaml,.yml,.json,.template,.txt" hidden />
+        </div>
+        <textarea id="tplInput" wrap="off" spellcheck="false" placeholder="粘贴或上传 CloudFormation 模板..."></textarea>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">
+          <span id="rulePanelTitle">2. Guard 合规规则（.guard）</span>
+          <div class="actions">
+            <select id="presetSelect">
+              <option value="baseline">预设：S3 / SG / RDS 基础安全基线</option>
+              <option value="ecs">预设：ECS Fargate 任务与日志规范</option>
+            </select>
+            <span id="ruleFileName" class="file-tag">rules.guard</span>
+          </div>
+        </div>
+        <div id="ruleDrop" class="dropzone">
+          <span id="ruleDropText">点击或拖拽 <strong>.guard</strong> 规则文件到此</span>
+          <input id="ruleFileInput" type="file" accept=".guard,.txt" hidden />
+        </div>
+        <textarea id="ruleInput" wrap="off" spellcheck="false" placeholder="编写或上传 cfn-guard 规则..."></textarea>
+      </div>
+    </section>
+
+    <!-- 操作栏与结果区 -->
+    <section class="panel result-panel">
+      <div class="toolbar">
+        <div class="actions">
+          <button id="runBtn" class="primary" disabled>执行合规校验</button>
+          <button id="loadSampleBtn" type="button">加载测试示例</button>
+          <button id="clearBtn" type="button">清空</button>
+          <label class="checkbox-label">
+            <input id="verboseCheck" type="checkbox" />
+            <span id="verboseLabel">详细模式（Verbose）</span>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="toggleRawBtn" type="button" disabled>切换原始 JSON</button>
+          <button id="exportCsvBtn" type="button" disabled>导出 CSV</button>
+        </div>
+      </div>
+
+      <!-- 统计卡片 -->
+      <div class="summary-grid">
+        <div class="stat-card active" data-filter="all">
+          <div id="statAllLabel" class="stat-label">全部规则</div>
+          <div id="cntAll" class="stat-val">0</div>
+        </div>
+        <div class="stat-card stat-fail" data-filter="FAIL">
+          <div id="statFailLabel" class="stat-label">不合规（FAIL）</div>
+          <div id="cntFail" class="stat-val">0</div>
+        </div>
+        <div class="stat-card stat-pass" data-filter="PASS">
+          <div id="statPassLabel" class="stat-label">合规（PASS）</div>
+          <div id="cntPass" class="stat-val">0</div>
+        </div>
+        <div class="stat-card stat-skip" data-filter="SKIP">
+          <div id="statSkipLabel" class="stat-label">不适用（SKIP）</div>
+          <div id="cntSkip" class="stat-val">0</div>
+        </div>
+      </div>
+
+      <div id="tableWrap" class="table-wrap">
+        <div class="empty-state">加载示例或上传文件后，点击「执行合规校验」</div>
+      </div>
+      <pre id="rawJsonPre" class="raw-json hidden"></pre>
+
+      <div id="privacyNote" class="privacy-note">
+        数据安全提示：所有合规策略校验均在当前浏览器 WebAssembly 沙箱内完成，模板与规则内容不会上传至任何服务器。
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    let wasmValidateCfn = null;
+
+    const I18N = {
+      zh: {
+        htmlLang: "zh-CN",
+        pageTitle: "CFN-Guard Web（纯本地 WASM 版）",
+        headerTitle: "CFN-Guard Web（纯本地 WASM 合规校验）",
+        statusLoading: "正在加载 WASM 引擎...",
+        statusReady: "就绪（WASM 加载耗时 {ms} ms · 纯本地运行）",
+        statusDone: "校验完成（耗时 {ms} ms · 总体状态：{status}）",
+        statusError: "WASM 加载失败（请通过 HTTP 服务访问，勿直接双击 file://）",
+        tplPanelTitle: "1. CloudFormation 模板（YAML / JSON）",
+        tplDropHtml: "点击或拖拽 <strong>.yaml / .yml / .json</strong> 模板到此",
+        tplPlaceholder: "粘贴或上传 CloudFormation 模板...",
+        rulePanelTitle: "2. Guard 合规规则（.guard）",
+        presetBaseline: "预设：S3 / SG / RDS 基础安全基线",
+        presetEcs: "预设：ECS Fargate 任务与日志规范",
+        ruleDropHtml: "点击或拖拽 <strong>.guard</strong> 规则文件到此",
+        rulePlaceholder: "编写或上传 cfn-guard 规则...",
+        runBtn: "执行合规校验",
+        loadSampleBtn: "加载测试示例",
+        clearBtn: "清空",
+        verboseLabel: "详细模式（Verbose）",
+        toggleRawToJson: "切换原始 JSON",
+        toggleRawToTable: "返回表格视图",
+        exportCsvBtn: "导出 CSV",
+        statAll: "全部规则",
+        statFail: "不合规（FAIL）",
+        statPass: "合规（PASS）",
+        statSkip: "不适用（SKIP）",
+        emptyInitial: "加载示例或上传文件后，点击「执行合规校验」",
+        emptyNeedBoth: "请同时提供 CloudFormation 模板和 Guard 规则",
+        emptyFiltered: "当前筛选条件下无记录",
+        execError: "解析或执行失败：{msg}",
+        detailFailFallback: "规则校验未通过（可切换原始 JSON 查看完整路径）",
+        detailPass: "符合策略要求",
+        detailSkip: "模板中无匹配的资源类型，跳过",
+        thStatus: "状态",
+        thRule: "规则名称",
+        thDetail: "校验详情",
+        privacyNote: "数据安全提示：所有合规策略校验均在当前浏览器 WebAssembly 沙箱内完成，模板与规则内容不会上传至任何服务器。",
+        alertLargeFile: "文件超过 5MB，可能影响浏览器解析性能。",
+        alertReadError: "读取文件失败，请重试。"
+      },
+      ja: {
+        htmlLang: "ja",
+        pageTitle: "CFN-Guard Web（完全ローカル WASM 版）",
+        headerTitle: "CFN-Guard Web（ローカル WASM コンプライアンス検証）",
+        statusLoading: "WASM エンジンを読み込み中...",
+        statusReady: "準備完了（WASM 読み込み {ms} ms · ローカル実行）",
+        statusDone: "検証完了（所要 {ms} ms · 総合ステータス：{status}）",
+        statusError: "WASM の読み込みに失敗しました（file:// 直接起動ではなく HTTP サーバー経由で開いてください）",
+        tplPanelTitle: "1. CloudFormation テンプレート（YAML / JSON）",
+        tplDropHtml: "クリックまたは <strong>.yaml / .yml / .json</strong> テンプレートをここにドラッグ＆ドロップ",
+        tplPlaceholder: "CloudFormation テンプレートを貼り付けまたはアップロード...",
+        rulePanelTitle: "2. Guard コンプライアンスルール（.guard）",
+        presetBaseline: "プリセット：S3 / SG / RDS 基本セキュリティベースライン",
+        presetEcs: "プリセット：ECS Fargate タスク＆ログ規約",
+        ruleDropHtml: "クリックまたは <strong>.guard</strong> ルールファイルをここにドラッグ＆ドロップ",
+        rulePlaceholder: "cfn-guard ルールを記述またはアップロード...",
+        runBtn: "コンプライアンス検証を実行",
+        loadSampleBtn: "テストサンプルを読み込む",
+        clearBtn: "クリア",
+        verboseLabel: "詳細モード（Verbose）",
+        toggleRawToJson: "生 JSON を表示",
+        toggleRawToTable: "テーブル表示に戻る",
+        exportCsvBtn: "CSV エクスポート",
+        statAll: "すべてのルール",
+        statFail: "違反（FAIL）",
+        statPass: "適合（PASS）",
+        statSkip: "対象外（SKIP）",
+        emptyInitial: "サンプル読込またはファイルアップロード後、「コンプライアンス検証を実行」をクリックしてください",
+        emptyNeedBoth: "CloudFormation テンプレートと Guard ルールの両方を入力してください",
+        emptyFiltered: "現在のフィルター条件に一致するレコードはありません",
+        execError: "解析または実行エラー：{msg}",
+        detailFailFallback: "ルール検証に失敗しました（生 JSON 表示で詳細パスを確認できます）",
+        detailPass: "ポリシー要件を満たしています",
+        detailSkip: "対象リソースが存在しないためスキップされました",
+        thStatus: "状態",
+        thRule: "ルール名",
+        thDetail: "検証詳細",
+        privacyNote: "セキュリティについて：すべてのコンプライアンス検証はブラウザ内の WebAssembly サンドボックスで完結し、テンプレートやルールが外部サーバーへ送信されることはありません。",
+        alertLargeFile: "ファイルサイズが 5MB を超えています。ブラウザでの解析が遅くなる可能性があります。",
+        alertReadError: "ファイルの読み込みに失敗しました。もう一度お試しください。"
+      }
+    };
+
+    const PRESETS = {
+      zh: {
+        baseline: `# 规则 1：S3 桶必须开启服务端加密
+let s3_buckets = Resources.*[ Type == 'AWS::S3::Bucket' ]
+rule s3_bucket_encryption_enabled when %s3_buckets !empty {
+    %s3_buckets.Properties.BucketEncryption.ServerSideEncryptionConfiguration[*] {
+        ServerSideEncryptionByDefault.SSEAlgorithm in ['AES256', 'aws:kms']
+        <<S3 存储桶必须启用 AES256 或 aws:kms 服务端加密>>
+    }
+}
+
+# 规则 2：S3 桶必须屏蔽所有公开访问
+rule s3_bucket_public_access_blocked when %s3_buckets !empty {
+    %s3_buckets.Properties.PublicAccessBlockConfiguration {
+        BlockPublicAcls == true
+        BlockPublicPolicy == true
+        IgnorePublicAcls == true
+        RestrictPublicBuckets == true
+        <<S3 存储桶必须开启全部 4 项 PublicAccessBlock 配置>>
+    }
+}
+
+# 规则 3：安全组禁止对 0.0.0.0/0 开放 SSH(22) 或 RDP(3389)
+let sgs = Resources.*[ Type == 'AWS::EC2::SecurityGroup' ]
+rule sg_no_public_admin_ports when %sgs !empty {
+    when %sgs.Properties.SecurityGroupIngress !empty {
+        %sgs.Properties.SecurityGroupIngress[ CidrIp == '0.0.0.0/0' ] {
+            FromPort not in [22, 3389]
+            <<禁止安全组向 0.0.0.0/0 开放 22 或 3389 管理端口>>
+        }
+    }
+}`,
+        ecs: `# 规则 1：ECS TaskDefinition 必须兼容 FARGATE 且配置日志
+let ecs_tasks = Resources.*[ Type == 'AWS::ECS::TaskDefinition' ]
+rule ecs_fargate_requires_compatibilities when %ecs_tasks !empty {
+    %ecs_tasks.Properties.RequiresCompatibilities[*] == 'FARGATE'
+    <<ECS TaskDefinition 必须指定 FARGATE 兼容模式>>
+}
+
+rule ecs_container_log_configured when %ecs_tasks !empty {
+    %ecs_tasks.Properties.ContainerDefinitions[*] {
+        LogConfiguration.LogDriver == 'awslogs'
+        <<所有容器必须配置 awslogs 日志驱动将日志输出至 CloudWatch>>
+    }
+}`
+      },
+      ja: {
+        baseline: `# ルール 1：S3 バケットはサーバー側暗号化を有効にすること
+let s3_buckets = Resources.*[ Type == 'AWS::S3::Bucket' ]
+rule s3_bucket_encryption_enabled when %s3_buckets !empty {
+    %s3_buckets.Properties.BucketEncryption.ServerSideEncryptionConfiguration[*] {
+        ServerSideEncryptionByDefault.SSEAlgorithm in ['AES256', 'aws:kms']
+        <<S3 バケットは AES256 または aws:kms のサーバー側暗号化を有効にしてください>>
+    }
+}
+
+# ルール 2：S3 バケットはすべてのパブリックアクセスをブロックすること
+rule s3_bucket_public_access_blocked when %s3_buckets !empty {
+    %s3_buckets.Properties.PublicAccessBlockConfiguration {
+        BlockPublicAcls == true
+        BlockPublicPolicy == true
+        IgnorePublicAcls == true
+        RestrictPublicBuckets == true
+        <<S3 バケットは PublicAccessBlock の全 4 項目を有効にしてください>>
+    }
+}
+
+# ルール 3：セキュリティグループで 0.0.0.0/0 への SSH(22)/RDP(3389) 公開を禁止
+let sgs = Resources.*[ Type == 'AWS::EC2::SecurityGroup' ]
+rule sg_no_public_admin_ports when %sgs !empty {
+    when %sgs.Properties.SecurityGroupIngress !empty {
+        %sgs.Properties.SecurityGroupIngress[ CidrIp == '0.0.0.0/0' ] {
+            FromPort not in [22, 3389]
+            <<0.0.0.0/0 に対して 22 または 3389 番ポートを公開しないでください>>
+        }
+    }
+}`,
+        ecs: `# ルール 1：ECS TaskDefinition は FARGATE 互換かつログ設定を行うこと
+let ecs_tasks = Resources.*[ Type == 'AWS::ECS::TaskDefinition' ]
+rule ecs_fargate_requires_compatibilities when %ecs_tasks !empty {
+    %ecs_tasks.Properties.RequiresCompatibilities[*] == 'FARGATE'
+    <<ECS TaskDefinition には FARGATE 互換モードを指定してください>>
+}
+
+rule ecs_container_log_configured when %ecs_tasks !empty {
+    %ecs_tasks.Properties.ContainerDefinitions[*] {
+        LogConfiguration.LogDriver == 'awslogs'
+        <<すべてのコンテナで awslogs ログドライバーを設定してください>>
+    }
+}`
+      }
+    };
+
+    const SAMPLE_TEMPLATE = `AWSTemplateFormatVersion: '2010-09-09'
+Description: Sample template for cfn-guard WASM testing
+
+Resources:
+  CompliantBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  InsecureSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Open SSH for testing
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+`;
+
+    const headerTitle = document.getElementById("headerTitle");
+    const statusBadge = document.getElementById("statusBadge");
+    const langBtns = document.querySelectorAll(".lang-btn");
+    const tplPanelTitle = document.getElementById("tplPanelTitle");
+    const tplFileNameEl = document.getElementById("tplFileName");
+    const tplDrop = document.getElementById("tplDrop");
+    const tplDropText = document.getElementById("tplDropText");
+    const tplFileInput = document.getElementById("tplFileInput");
+    const tplInput = document.getElementById("tplInput");
+    const rulePanelTitle = document.getElementById("rulePanelTitle");
+    const presetSelect = document.getElementById("presetSelect");
+    const ruleFileNameEl = document.getElementById("ruleFileName");
+    const ruleDrop = document.getElementById("ruleDrop");
+    const ruleDropText = document.getElementById("ruleDropText");
+    const ruleFileInput = document.getElementById("ruleFileInput");
+    const ruleInput = document.getElementById("ruleInput");
+    const runBtn = document.getElementById("runBtn");
+    const loadSampleBtn = document.getElementById("loadSampleBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const verboseCheck = document.getElementById("verboseCheck");
+    const verboseLabel = document.getElementById("verboseLabel");
+    const toggleRawBtn = document.getElementById("toggleRawBtn");
+    const exportCsvBtn = document.getElementById("exportCsvBtn");
+    const statAllLabel = document.getElementById("statAllLabel");
+    const statFailLabel = document.getElementById("statFailLabel");
+    const statPassLabel = document.getElementById("statPassLabel");
+    const statSkipLabel = document.getElementById("statSkipLabel");
+    const statCards = document.querySelectorAll(".stat-card");
+    const cntAll = document.getElementById("cntAll");
+    const cntFail = document.getElementById("cntFail");
+    const cntPass = document.getElementById("cntPass");
+    const cntSkip = document.getElementById("cntSkip");
+    const tableWrap = document.getElementById("tableWrap");
+    const rawJsonPre = document.getElementById("rawJsonPre");
+    const privacyNote = document.getElementById("privacyNote");
+
+    let currentLang = "zh";
+    try {
+      const savedLang = localStorage.getItem("cfnguard_lang");
+      if (savedLang === "zh" || savedLang === "ja") currentLang = savedLang;
+    } catch (_) {}
+
+    let isReady = false;
+    let hasValidated = false;
+    let lastReport = null;
+    let currentRows = [];
+    let currentFilter = "all";
+    let showRaw = false;
+    let statusState = { key: "statusLoading", vars: {}, type: "" };
+
+    function t(key, vars = {}) {
+      let text = (I18N[currentLang] && I18N[currentLang][key]) || I18N.zh[key] || key;
+      for (const [k, v] of Object.entries(vars)) {
+        text = text.replace(`{${k}}`, String(v));
+      }
+      return text;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function renderStatus() {
+      statusBadge.textContent = t(statusState.key, statusState.vars);
+      statusBadge.className = "status-badge" + (statusState.type ? ` ${statusState.type}` : "");
+    }
+
+    function setStatus(key, type = "", vars = {}) {
+      statusState = { key, type, vars };
+      renderStatus();
+    }
+
+    function updateToggleRawBtn() {
+      toggleRawBtn.textContent = showRaw ? t("toggleRawToTable") : t("toggleRawToJson");
+    }
+
+    function applyLanguage(lang) {
+      if (!I18N[lang]) return;
+      currentLang = lang;
+      try {
+        localStorage.setItem("cfnguard_lang", lang);
+      } catch (_) {}
+
+      document.documentElement.lang = t("htmlLang");
+      document.title = t("pageTitle");
+      headerTitle.textContent = t("headerTitle");
+      tplPanelTitle.textContent = t("tplPanelTitle");
+      tplDropText.innerHTML = t("tplDropHtml");
+      tplInput.placeholder = t("tplPlaceholder");
+      rulePanelTitle.textContent = t("rulePanelTitle");
+      presetSelect.options[0].textContent = t("presetBaseline");
+      presetSelect.options[1].textContent = t("presetEcs");
+      ruleDropText.innerHTML = t("ruleDropHtml");
+      ruleInput.placeholder = t("rulePlaceholder");
+      runBtn.textContent = t("runBtn");
+      loadSampleBtn.textContent = t("loadSampleBtn");
+      clearBtn.textContent = t("clearBtn");
+      verboseLabel.textContent = t("verboseLabel");
+      updateToggleRawBtn();
+      exportCsvBtn.textContent = t("exportCsvBtn");
+      statAllLabel.textContent = t("statAll");
+      statFailLabel.textContent = t("statFail");
+      statPassLabel.textContent = t("statPass");
+      statSkipLabel.textContent = t("statSkip");
+      privacyNote.textContent = t("privacyNote");
+
+      langBtns.forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.lang === currentLang);
+      });
+
+      renderStatus();
+      if (lastReport) {
+        currentRows = parseGuardReport(lastReport);
+      }
+      renderTable();
+    }
+
+    // 初始化 WASM（动态导入，避免缺少 pkg/ 时整个页面脚本中止）
+    async function bootstrap() {
+      try {
+        const t0 = performance.now();
+        const mod = await import("./pkg/cfn_guard_wasm.js");
+        await mod.default();
+        wasmValidateCfn = mod.validate_cfn;
+        const ms = Math.round(performance.now() - t0);
+        isReady = true;
+        runBtn.disabled = false;
+        setStatus("statusReady", "ready", { ms });
+        if (!ruleInput.value.trim()) {
+          ruleInput.value = PRESETS[currentLang][presetSelect.value];
+        }
+      } catch (err) {
+        console.error(err);
+        setStatus("statusError", "error");
+        if (!ruleInput.value.trim()) {
+          ruleInput.value = PRESETS[currentLang][presetSelect.value];
+        }
+      }
+    }
+
+    // 兼容解析 cfn-guard JSON 报告
+    function parseGuardReport(report) {
+      const rows = [];
+
+      // 1. FAIL 项
+      const notCompliant = report.not_compliant || [];
+      for (const item of notCompliant) {
+        const ruleObj = item.Rule || item;
+        const ruleName = ruleObj.name || "UnknownRule";
+        const details = [];
+        extractFailureMessages(ruleObj, details, new WeakSet());
+        rows.push({
+          status: "FAIL",
+          rule: ruleName,
+          details: details.length ? details : [t("detailFailFallback")]
+        });
+      }
+
+      // 2. PASS 项
+      for (const item of (report.compliant || [])) {
+        const name = typeof item === "string" ? item : (item.Rule?.name || item.name || String(item));
+        rows.push({ status: "PASS", rule: name, details: [t("detailPass")] });
+      }
+
+      // 3. SKIP 项
+      for (const item of (report.not_applicable || [])) {
+        const name = typeof item === "string" ? item : (item.Rule?.name || item.name || String(item));
+        rows.push({ status: "SKIP", rule: name, details: [t("detailSkip")] });
+      }
+
+      return rows;
+    }
+
+    // 递归提取失败明细与自定义提示
+    function extractFailureMessages(node, out, seen) {
+      if (!node || typeof node !== "object" || seen.has(node)) return;
+      seen.add(node);
+
+      if (node.messages) {
+        if (node.messages.custom_message) out.push(node.messages.custom_message.trim());
+        if (node.messages.error_message) out.push(node.messages.error_message.trim());
+      }
+      if (node.Clause?.Binary?.context && node.Clause.Binary.status === "FAIL") {
+        const b = node.Clause.Binary;
+        const path = b.from?.path || "";
+        const custom = b.messages?.custom_message ? ` — ${b.messages.custom_message.trim()}` : "";
+        out.push(`${path ? `[${path}] ` : ""}${b.context}${custom}`);
+      }
+      for (const val of Object.values(node)) {
+        if (Array.isArray(val)) val.forEach((v) => extractFailureMessages(v, out, seen));
+        else if (val && typeof val === "object") extractFailureMessages(val, out, seen);
+      }
+    }
+
+    function updateCounters() {
+      let fail = 0, pass = 0, skip = 0;
+      for (const r of currentRows) {
+        if (r.status === "FAIL") fail++;
+        else if (r.status === "PASS") pass++;
+        else skip++;
+      }
+      cntAll.textContent = currentRows.length;
+      cntFail.textContent = fail;
+      cntPass.textContent = pass;
+      cntSkip.textContent = skip;
+      exportCsvBtn.disabled = currentRows.length === 0;
+    }
+
+    function runValidation() {
+      if (!isReady) return;
+      const tpl = tplInput.value.trim();
+      const rules = ruleInput.value.trim();
+      if (!tpl || !rules) {
+        tableWrap.innerHTML = `<div class="empty-state">${escapeHtml(t("emptyNeedBoth"))}</div>`;
+        return;
+      }
+
+      try {
+        const t0 = performance.now();
+        const jsonText = wasmValidateCfn(
+          tpl,
+          tplFileNameEl.textContent,
+          rules,
+          ruleFileNameEl.textContent,
+          verboseCheck.checked
+        );
+        const ms = (performance.now() - t0).toFixed(1);
+        const report = JSON.parse(jsonText);
+
+        lastReport = report;
+        hasValidated = true;
+        rawJsonPre.textContent = JSON.stringify(report, null, 2);
+        currentRows = parseGuardReport(report);
+
+        updateCounters();
+        toggleRawBtn.disabled = false;
+        setStatus("statusDone", "ready", { ms, status: report.status || "DONE" });
+        renderTable();
+      } catch (err) {
+        console.error(err);
+        tableWrap.innerHTML = `<div class="empty-state" style="color:var(--fail-text)">${escapeHtml(t("execError", { msg: String(err) }))}</div>`;
+      }
+    }
+
+    function renderTable() {
+      updateCounters();
+
+      if (!hasValidated) {
+        tableWrap.innerHTML = `<div class="empty-state">${escapeHtml(t("emptyInitial"))}</div>`;
+        return;
+      }
+
+      const list = currentFilter === "all"
+        ? currentRows
+        : currentRows.filter((r) => r.status === currentFilter);
+
+      if (!list.length) {
+        tableWrap.innerHTML = `<div class="empty-state">${escapeHtml(t("emptyFiltered"))}</div>`;
+        return;
+      }
+
+      const body = list.map((r) => {
+        const cls = r.status === "FAIL" ? "badge-fail" : (r.status === "PASS" ? "badge-pass" : "badge-skip");
+        const uniqueDetails = [...new Set(r.details)];
+        const detailHtml = uniqueDetails.length === 1
+          ? escapeHtml(uniqueDetails[0])
+          : `<ul class="detail-list">${uniqueDetails.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ul>`;
+        return `
+          <tr>
+            <td><span class="badge ${cls}">${r.status}</span></td>
+            <td class="rule-name">${escapeHtml(r.rule)}</td>
+            <td>${detailHtml}</td>
+          </tr>
+        `;
+      }).join("");
+
+      tableWrap.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th style="width:92px;">${escapeHtml(t("thStatus"))}</th>
+              <th style="width:260px;">${escapeHtml(t("thRule"))}</th>
+              <th>${escapeHtml(t("thDetail"))}</th>
+            </tr>
+          </thead>
+          <tbody>${body}</tbody>
+        </table>
+      `;
+    }
+
+    function bindFileDrop(dropEl, inputEl, targetTextarea, fileNameEl) {
+      const readFile = (file) => {
+        if (!file) return;
+        if (file.size > 5 * 1024 * 1024) {
+          alert(t("alertLargeFile"));
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          targetTextarea.value = e.target.result || "";
+          fileNameEl.textContent = file.name;
+        };
+        reader.onerror = () => alert(t("alertReadError"));
+        reader.readAsText(file, "UTF-8");
+      };
+
+      dropEl.addEventListener("click", () => inputEl.click());
+      inputEl.addEventListener("change", (e) => {
+        readFile(e.target.files[0]);
+        inputEl.value = "";
+      });
+      dropEl.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropEl.classList.add("dragover");
+      });
+      dropEl.addEventListener("dragleave", () => dropEl.classList.remove("dragover"));
+      dropEl.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropEl.classList.remove("dragover");
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          readFile(e.dataTransfer.files[0]);
+        }
+      });
+    }
+
+    function enableTabIndent(textarea) {
+      textarea.addEventListener("keydown", (e) => {
+        if (e.key === "Tab") {
+          e.preventDefault();
+          const start = textarea.selectionStart;
+          const end = textarea.selectionEnd;
+          textarea.value = textarea.value.substring(0, start) + "  " + textarea.value.substring(end);
+          textarea.selectionStart = textarea.selectionEnd = start + 2;
+        }
+      });
+    }
+
+    function exportCsv() {
+      if (currentRows.length === 0) return;
+      const csvEscape = (val) => {
+        let s = String(val ?? "");
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+        return `"${s.replace(/"/g, '""')}"`;
+      };
+      const header = ["Status", "Rule", "Details"];
+      const rows = currentRows.map((r) => [
+        r.status,
+        r.rule,
+        [...new Set(r.details)].join(" | ")
+      ].map(csvEscape).join(","));
+
+      const csvContent = "\uFEFF" + [header.join(","), ...rows].join("\r\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const baseName = (tplFileNameEl.textContent || "cfn-guard").replace(/\.[^.]+$/, "");
+      a.href = url;
+      a.download = `${baseName}-guard-result.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    // 绑定事件
+    langBtns.forEach((btn) => {
+      btn.addEventListener("click", () => applyLanguage(btn.dataset.lang));
+    });
+
+    bindFileDrop(tplDrop, tplFileInput, tplInput, tplFileNameEl);
+    bindFileDrop(ruleDrop, ruleFileInput, ruleInput, ruleFileNameEl);
+    enableTabIndent(tplInput);
+    enableTabIndent(ruleInput);
+
+    presetSelect.addEventListener("change", () => {
+      const key = presetSelect.value;
+      ruleInput.value = PRESETS[currentLang][key] || PRESETS.zh[key];
+      ruleFileNameEl.textContent = `${key}.guard`;
+    });
+
+    statCards.forEach((card) => {
+      card.addEventListener("click", () => {
+        statCards.forEach((c) => c.classList.remove("active"));
+        card.classList.add("active");
+        currentFilter = card.dataset.filter;
+        if (showRaw) {
+          showRaw = false;
+          tableWrap.classList.remove("hidden");
+          rawJsonPre.classList.add("hidden");
+          updateToggleRawBtn();
+        }
+        renderTable();
+      });
+    });
+
+    toggleRawBtn.addEventListener("click", () => {
+      showRaw = !showRaw;
+      tableWrap.classList.toggle("hidden", showRaw);
+      rawJsonPre.classList.toggle("hidden", !showRaw);
+      updateToggleRawBtn();
+    });
+
+    loadSampleBtn.addEventListener("click", () => {
+      tplInput.value = SAMPLE_TEMPLATE;
+      tplFileNameEl.textContent = "sample-template.yaml";
+      presetSelect.value = "baseline";
+      ruleInput.value = PRESETS[currentLang].baseline;
+      ruleFileNameEl.textContent = "baseline.guard";
+    });
+
+    clearBtn.addEventListener("click", () => {
+      tplInput.value = "";
+      tplFileNameEl.textContent = "template.yaml";
+      ruleInput.value = "";
+      ruleFileNameEl.textContent = "rules.guard";
+      tplFileInput.value = "";
+      ruleFileInput.value = "";
+      hasValidated = false;
+      lastReport = null;
+      currentRows = [];
+      currentFilter = "all";
+      showRaw = false;
+      tableWrap.classList.remove("hidden");
+      rawJsonPre.classList.add("hidden");
+      rawJsonPre.textContent = "";
+      toggleRawBtn.disabled = true;
+      updateToggleRawBtn();
+      statCards.forEach((c) => c.classList.toggle("active", c.dataset.filter === "all"));
+      renderTable();
+    });
+
+    runBtn.addEventListener("click", runValidation);
+    exportCsvBtn.addEventListener("click", exportCsv);
+
+    // 启动初始化
+    applyLanguage(currentLang);
+    bootstrap();
+  </script>
+</body>
+</html>
