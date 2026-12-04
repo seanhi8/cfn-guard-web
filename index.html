@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CFN-Guard Web（本地 WASM 版）</title>
+  <title>CFN-Guard Web（纯本地 WASM 版）</title>
   <script type="importmap">
   {
     "imports": {
@@ -344,8 +344,13 @@
           <span id="rulePanelTitle">2. Guard 合规规则（.guard）</span>
           <div class="actions">
             <select id="presetSelect">
-              <option value="baseline">预设：S3 / SG / RDS 基础安全基线</option>
+              <option value="baseline">预设：S3 / SG 基础安全基线</option>
               <option value="ecs">预设：ECS Fargate 任务与日志规范</option>
+              <option value="rds">预设：RDS 数据库安全与高可用</option>
+              <option value="iam">预设：IAM 最小权限安全规范</option>
+              <option value="alb_log">预设：ALB 与 CloudWatch 日志规范</option>
+              <option value="tagging">预设：资源标签（Tag）治理规范</option>
+              <option value="all_in_one">预设：全量综合安全体检（推荐）</option>
             </select>
             <span id="ruleFileName" class="file-tag">rules.guard</span>
           </div>
@@ -423,8 +428,15 @@
         tplDropHtml: "点击或拖拽 <strong>.yaml / .yml / .json</strong> 模板到此",
         tplPlaceholder: "粘贴或上传 CloudFormation 模板...",
         rulePanelTitle: "2. Guard 合规规则（.guard）",
-        presetBaseline: "预设：S3 / SG / RDS 基础安全基线",
-        presetEcs: "预设：ECS Fargate 任务与日志规范",
+        presets: {
+          baseline: "预设：S3 / SG 基础安全基线",
+          ecs: "预设：ECS Fargate 任务与日志规范",
+          rds: "预设：RDS 数据库安全与高可用",
+          iam: "预设：IAM 最小权限安全规范",
+          alb_log: "预设：ALB 与 CloudWatch 日志规范",
+          tagging: "预设：资源标签（Tag）治理规范",
+          all_in_one: "预设：全量综合安全体检（推荐）"
+        },
         ruleDropHtml: "点击或拖拽 <strong>.guard</strong> 规则文件到此",
         rulePlaceholder: "编写或上传 cfn-guard 规则...",
         runBtn: "执行合规校验",
@@ -454,7 +466,7 @@
       },
       ja: {
         htmlLang: "ja",
-        pageTitle: "CFN-Guard Web（ローカル WASM 版）",
+        pageTitle: "CFN-Guard Web（完全ローカル WASM 版）",
         headerTitle: "CFN-Guard Web（ローカル WASM コンプライアンス検証）",
         statusLoading: "WASM エンジンを読み込み中...",
         statusReady: "準備完了（WASM 読み込み {ms} ms · ローカル実行）",
@@ -464,8 +476,15 @@
         tplDropHtml: "クリックまたは <strong>.yaml / .yml / .json</strong> テンプレートをここにドラッグ＆ドロップ",
         tplPlaceholder: "CloudFormation テンプレートを貼り付けまたはアップロード...",
         rulePanelTitle: "2. Guard コンプライアンスルール（.guard）",
-        presetBaseline: "プリセット：S3 / SG / RDS 基本セキュリティベースライン",
-        presetEcs: "プリセット：ECS Fargate タスク＆ログ規約",
+        presets: {
+          baseline: "プリセット：S3 / SG 基本セキュリティベースライン",
+          ecs: "プリセット：ECS Fargate タスク＆ログ規約",
+          rds: "プリセット：RDS セキュリティ＆高可用性",
+          iam: "プリセット：IAM 最小権限セキュリティ規約",
+          alb_log: "プリセット：ALB ＆ CloudWatch ログ規約",
+          tagging: "プリセット：リソースタグ（Tag）ガバナンス",
+          all_in_one: "プリセット：総合セキュリティ一括チェック（推奨）"
+        },
         ruleDropHtml: "クリックまたは <strong>.guard</strong> ルールファイルをここにドラッグ＆ドロップ",
         rulePlaceholder: "cfn-guard ルールを記述またはアップロード...",
         runBtn: "コンプライアンス検証を実行",
@@ -527,18 +546,109 @@ rule sg_no_public_admin_ports when %sgs !empty {
         }
     }
 }`,
-        ecs: `# 规则 1：ECS TaskDefinition 必须兼容 FARGATE 且配置日志
+        ecs: `# 规则 1：ECS TaskDefinition 必须兼容 FARGATE
 let ecs_tasks = Resources.*[ Type == 'AWS::ECS::TaskDefinition' ]
 rule ecs_fargate_requires_compatibilities when %ecs_tasks !empty {
     %ecs_tasks.Properties.RequiresCompatibilities[*] == 'FARGATE'
     <<ECS TaskDefinition 必须指定 FARGATE 兼容模式>>
 }
 
+# 规则 2：ECS TaskDefinition 必须配置 ExecutionRoleArn
+rule ecs_execution_role_configured when %ecs_tasks !empty {
+    %ecs_tasks.Properties.ExecutionRoleArn exists
+    <<ECS TaskDefinition 必须配置 ExecutionRoleArn 以拉取镜像和写入日志>>
+}
+
+# 规则 3：所有容器必须配置 awslogs 日志驱动
 rule ecs_container_log_configured when %ecs_tasks !empty {
     %ecs_tasks.Properties.ContainerDefinitions[*] {
         LogConfiguration.LogDriver == 'awslogs'
         <<所有容器必须配置 awslogs 日志驱动将日志输出至 CloudWatch>>
     }
+}`,
+        rds: `# 规则 1：RDS 实例必须开启存储加密
+let rds_instances = Resources.*[ Type == 'AWS::RDS::DBInstance' ]
+rule rds_storage_encrypted when %rds_instances !empty {
+    %rds_instances.Properties.StorageEncrypted == true
+    <<RDS 实例必须启用 StorageEncrypted 存储加密>>
+}
+
+# 规则 2：RDS 实例禁止公网直接访问
+rule rds_not_publicly_accessible when %rds_instances !empty {
+    %rds_instances.Properties.PubliclyAccessible == false
+    <<RDS 实例必须设置 PubliclyAccessible: false，禁止公网访问>>
+}
+
+# 规则 3：RDS 自动备份保留天数不少于 7 天
+rule rds_backup_retention when %rds_instances !empty {
+    %rds_instances.Properties.BackupRetentionPeriod >= 7
+    <<RDS 自动备份保留期（BackupRetentionPeriod）应不少于 7 天>>
+}
+
+# 规则 4：RDS 生产实例应开启删除保护
+rule rds_deletion_protection when %rds_instances !empty {
+    %rds_instances.Properties.DeletionProtection == true
+    <<RDS 实例应启用 DeletionProtection 删除保护>>
+}`,
+        iam: `# 规则 1：禁止 IAM Role 直接挂载 AdministratorAccess 托管策略
+let iam_roles = Resources.*[ Type == 'AWS::IAM::Role' ]
+rule iam_role_no_admin_access when %iam_roles !empty {
+    when %iam_roles.Properties.ManagedPolicyArns !empty {
+        %iam_roles.Properties.ManagedPolicyArns[*] != 'arn:aws:iam::aws:policy/AdministratorAccess'
+        <<遵循最小权限原则，禁止直接挂载 AdministratorAccess 策略>>
+    }
+}
+
+# 规则 2：禁止 IAM 策略在 Allow 语句中使用全通配符 Action: '*'
+let iam_policies = Resources.*[ Type in ['AWS::IAM::Policy', 'AWS::IAM::ManagedPolicy'] ]
+rule iam_policy_no_wildcard_action when %iam_policies !empty {
+    %iam_policies.Properties.PolicyDocument.Statement[ Effect == 'Allow' ] {
+        Action != '*'
+        <<禁止在 IAM Allow 策略中使用 Action: '*'，请细化具体操作权限>>
+    }
+}`,
+        alb_log: `# 规则 1：ALB 应开启删除保护
+let albs = Resources.*[ Type == 'AWS::ElasticLoadBalancingV2::LoadBalancer' ]
+rule alb_deletion_protection_enabled when %albs !empty {
+    some %albs.Properties.LoadBalancerAttributes[*] {
+        Key == 'deletion_protection.enabled'
+        Value in ['true', true]
+    }
+    <<ALB 应启用 deletion_protection.enabled 删除保护>>
+}
+
+# 规则 2：ALB Listener 应使用 HTTPS 或强制重定向
+let listeners = Resources.*[ Type == 'AWS::ElasticLoadBalancingV2::Listener' ]
+rule alb_listener_https_or_redirect when %listeners !empty {
+    %listeners.Properties {
+        Protocol == 'HTTPS' or
+        DefaultActions[*].Type == 'redirect'
+        <<ALB 监听器应使用 HTTPS，或将 HTTP 请求重定向至 HTTPS>>
+    }
+}
+
+# 规则 3：CloudWatch LogGroup 必须配置日志保留天数
+let log_groups = Resources.*[ Type == 'AWS::Logs::LogGroup' ]
+rule log_group_retention_configured when %log_groups !empty {
+    %log_groups.Properties.RetentionInDays exists
+    %log_groups.Properties.RetentionInDays >= 7
+    <<CloudWatch LogGroup 必须设置 RetentionInDays（建议不少于 7 天），避免永久保留产生费用>>
+}`,
+        tagging: `# 规则 1：核心资源必须配置 Name 标签
+let taggable = Resources.*[ Type in [
+    'AWS::EC2::Instance',
+    'AWS::EC2::SecurityGroup',
+    'AWS::S3::Bucket',
+    'AWS::RDS::DBInstance',
+    'AWS::ElasticLoadBalancingV2::LoadBalancer'
+] ]
+rule resource_must_have_name_tag when %taggable !empty {
+    %taggable.Properties.Tags exists
+    some %taggable.Properties.Tags[*] {
+        Key == 'Name'
+        Value !empty
+    }
+    <<核心云资源必须包含非空的 Name 标签以便运维识别与成本分摊>>
 }`
       },
       ja: {
@@ -572,21 +682,124 @@ rule sg_no_public_admin_ports when %sgs !empty {
         }
     }
 }`,
-        ecs: `# ルール 1：ECS TaskDefinition は FARGATE 互換かつログ設定を行うこと
+        ecs: `# ルール 1：ECS TaskDefinition は FARGATE 互換を指定すること
 let ecs_tasks = Resources.*[ Type == 'AWS::ECS::TaskDefinition' ]
 rule ecs_fargate_requires_compatibilities when %ecs_tasks !empty {
     %ecs_tasks.Properties.RequiresCompatibilities[*] == 'FARGATE'
     <<ECS TaskDefinition には FARGATE 互換モードを指定してください>>
 }
 
+# ルール 2：ECS TaskDefinition は ExecutionRoleArn を設定すること
+rule ecs_execution_role_configured when %ecs_tasks !empty {
+    %ecs_tasks.Properties.ExecutionRoleArn exists
+    <<イメージ取得とログ出力のため ExecutionRoleArn を設定してください>>
+}
+
+# ルール 3：すべてのコンテナで awslogs ログドライバーを設定すること
 rule ecs_container_log_configured when %ecs_tasks !empty {
     %ecs_tasks.Properties.ContainerDefinitions[*] {
         LogConfiguration.LogDriver == 'awslogs'
         <<すべてのコンテナで awslogs ログドライバーを設定してください>>
     }
+}`,
+        rds: `# ルール 1：RDS インスタンスはストレージ暗号化を有効にすること
+let rds_instances = Resources.*[ Type == 'AWS::RDS::DBInstance' ]
+rule rds_storage_encrypted when %rds_instances !empty {
+    %rds_instances.Properties.StorageEncrypted == true
+    <<RDS インスタンスは StorageEncrypted: true を設定してください>>
+}
+
+# ルール 2：RDS インスタンスのパブリックアクセスを禁止
+rule rds_not_publicly_accessible when %rds_instances !empty {
+    %rds_instances.Properties.PubliclyAccessible == false
+    <<RDS インスタンスは PubliclyAccessible: false に設定してください>>
+}
+
+# ルール 3：RDS 自動バックアップ保持期間は 7 日以上とすること
+rule rds_backup_retention when %rds_instances !empty {
+    %rds_instances.Properties.BackupRetentionPeriod >= 7
+    <<BackupRetentionPeriod は 7 日以上に設定してください>>
+}
+
+# ルール 4：RDS インスタンスは削除保護を有効にすること
+rule rds_deletion_protection when %rds_instances !empty {
+    %rds_instances.Properties.DeletionProtection == true
+    <<RDS インスタンスは DeletionProtection: true を有効にしてください>>
+}`,
+        iam: `# ルール 1：IAM ロールへの AdministratorAccess 直接付与を禁止
+let iam_roles = Resources.*[ Type == 'AWS::IAM::Role' ]
+rule iam_role_no_admin_access when %iam_roles !empty {
+    when %iam_roles.Properties.ManagedPolicyArns !empty {
+        %iam_roles.Properties.ManagedPolicyArns[*] != 'arn:aws:iam::aws:policy/AdministratorAccess'
+        <<最小権限の原則に従い、AdministratorAccess の直接付与を避けてください>>
+    }
+}
+
+# ルール 2：IAM Allow ポリシーで Action: '*' の使用を禁止
+let iam_policies = Resources.*[ Type in ['AWS::IAM::Policy', 'AWS::IAM::ManagedPolicy'] ]
+rule iam_policy_no_wildcard_action when %iam_policies !empty {
+    %iam_policies.Properties.PolicyDocument.Statement[ Effect == 'Allow' ] {
+        Action != '*'
+        <<IAM Allow ポリシーで Action: '*' を使用せず、必要な操作のみ許可してください>>
+    }
+}`,
+        alb_log: `# ルール 1：ALB の削除保護を有効にすること
+let albs = Resources.*[ Type == 'AWS::ElasticLoadBalancingV2::LoadBalancer' ]
+rule alb_deletion_protection_enabled when %albs !empty {
+    some %albs.Properties.LoadBalancerAttributes[*] {
+        Key == 'deletion_protection.enabled'
+        Value in ['true', true]
+    }
+    <<ALB は deletion_protection.enabled を true に設定してください>>
+}
+
+# ルール 2：ALB リスナーは HTTPS またはリダイレクトを使用すること
+let listeners = Resources.*[ Type == 'AWS::ElasticLoadBalancingV2::Listener' ]
+rule alb_listener_https_or_redirect when %listeners !empty {
+    %listeners.Properties {
+        Protocol == 'HTTPS' or
+        DefaultActions[*].Type == 'redirect'
+        <<ALB リスナーは HTTPS を使用するか、HTTPS へのリダイレクトを設定してください>>
+    }
+}
+
+# ルール 3：CloudWatch LogGroup に保持期間を設定すること
+let log_groups = Resources.*[ Type == 'AWS::Logs::LogGroup' ]
+rule log_group_retention_configured when %log_groups !empty {
+    %log_groups.Properties.RetentionInDays exists
+    %log_groups.Properties.RetentionInDays >= 7
+    <<CloudWatch LogGroup に RetentionInDays（7 日以上推奨）を設定してください>>
+}`,
+        tagging: `# ルール 1：主要リソースには Name タグを付与すること
+let taggable = Resources.*[ Type in [
+    'AWS::EC2::Instance',
+    'AWS::EC2::SecurityGroup',
+    'AWS::S3::Bucket',
+    'AWS::RDS::DBInstance',
+    'AWS::ElasticLoadBalancingV2::LoadBalancer'
+] ]
+rule resource_must_have_name_tag when %taggable !empty {
+    %taggable.Properties.Tags exists
+    some %taggable.Properties.Tags[*] {
+        Key == 'Name'
+        Value !empty
+    }
+    <<運用管理とコスト配分のため、空でない Name タグを付与してください>>
 }`
       }
     };
+
+    // 动态拼装「全量综合安全体检」预设，避免重复维护规则文本
+    for (const lang of ["zh", "ja"]) {
+      PRESETS[lang].all_in_one = [
+        PRESETS[lang].baseline,
+        PRESETS[lang].ecs,
+        PRESETS[lang].rds,
+        PRESETS[lang].iam,
+        PRESETS[lang].alb_log,
+        PRESETS[lang].tagging
+      ].join("\n\n");
+    }
 
     const SAMPLE_TEMPLATE = `AWSTemplateFormatVersion: '2010-09-09'
 Description: Sample template for cfn-guard WASM testing
@@ -711,8 +924,10 @@ Resources:
       tplDropText.innerHTML = t("tplDropHtml");
       tplInput.placeholder = t("tplPlaceholder");
       rulePanelTitle.textContent = t("rulePanelTitle");
-      presetSelect.options[0].textContent = t("presetBaseline");
-      presetSelect.options[1].textContent = t("presetEcs");
+      for (const opt of presetSelect.options) {
+        const label = I18N[currentLang].presets[opt.value];
+        if (label) opt.textContent = label;
+      }
       ruleDropText.innerHTML = t("ruleDropHtml");
       ruleInput.placeholder = t("rulePlaceholder");
       runBtn.textContent = t("runBtn");
